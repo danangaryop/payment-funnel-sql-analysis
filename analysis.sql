@@ -1,43 +1,39 @@
--- 1. Payment Method Performance: Success Rate, Failure Rate, and Drop-Off Rate
-SELECT 
+-- check overall conversion & drop-off per payment method
+select 
     payment_method,
-    COUNT(*) AS total_initiated,
-    SUM(CASE WHEN status = 'SUCCESS' THEN 1 ELSE 0 END) AS total_success,
-    SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS total_failed,
-    SUM(CASE WHEN status = 'DROPPED_OFF' THEN 1 ELSE 0 END) AS total_dropped_off,
-    ROUND(100.0 * SUM(CASE WHEN status = 'SUCCESS' THEN 1 ELSE 0 END) / COUNT(*), 2) AS success_rate_pct,
-    ROUND(100.0 * SUM(CASE WHEN status = 'DROPPED_OFF' THEN 1 ELSE 0 END) / COUNT(*), 2) AS drop_off_rate_pct
-FROM checkout_transactions
-GROUP BY payment_method
-ORDER BY total_initiated DESC;
+    count(*) as total_trx,
+    count(case when status = 'SUCCESS' then 1 end) as success_trx,
+    count(case when status = 'FAILED' then 1 end) as failed_trx,
+    count(case when status = 'DROPPED_OFF' then 1 end) as dropped_trx,
+    round(avg(case when status = 'SUCCESS' then 100.0 else 0 end), 2) as success_rate,
+    round(avg(case when status = 'DROPPED_OFF' then 100.0 else 0 end), 2) as dropoff_rate
+from checkout_transactions
+group by 1
+order by total_trx desc;
 
--- 2. Daily Transaction Volume & Share by Payment Method (Tracking New Rail Adoption)
-WITH daily_totals AS (
-    SELECT 
-        DATE(created_at) AS txn_date,
-        COUNT(*) AS daily_success_count
-    FROM checkout_transactions
-    WHERE status = 'SUCCESS'
-    GROUP BY DATE(created_at)
-)
-SELECT 
-    DATE(t.created_at) AS txn_date,
-    t.payment_method,
-    COUNT(*) AS method_success_count,
-    ROUND(100.0 * COUNT(*) / d.daily_success_count, 2) AS daily_share_pct
-FROM checkout_transactions t
-JOIN daily_totals d ON DATE(t.created_at) = d.txn_date
-WHERE t.status = 'SUCCESS'
-GROUP BY DATE(t.created_at), t.payment_method, d.daily_success_count
-ORDER BY txn_date ASC, daily_share_pct DESC;
 
--- 3. Root-Cause Breakdown for Non-Completed Checkouts (UX Friction vs. Technical Error)
-SELECT 
+-- track daily share per payment method (good for monitoring new VA adoption)
+select 
+    date(created_at) as trx_date,
+    payment_method,
+    count(*) as success_trx,
+    round(
+        count(*) * 100.0 / sum(count(*)) over (partition by date(created_at)), 
+        2
+    ) as daily_share_pct
+from checkout_transactions
+where status = 'SUCCESS'
+group by 1, 2
+order by trx_date, daily_share_pct desc;
+
+
+-- breakdown where users drop off or fail (ux friction vs partner timeout)
+select 
     payment_method,
     status,
     failure_reason,
-    COUNT(*) AS incident_count
-FROM checkout_transactions
-WHERE status IN ('FAILED', 'DROPPED_OFF')
-GROUP BY payment_method, status, failure_reason
-ORDER BY incident_count DESC;
+    count(*) as total
+from checkout_transactions
+where status != 'SUCCESS'
+group by 1, 2, 3
+order by total desc;
